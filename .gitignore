@@ -1,0 +1,11 @@
+.venv/
+data/*.csv
+data/processed/
+__pycache__/
+*.pyc
+.streamlit/
+.claude/
+.agents/
+streamlit_log.txt
+user-behavior-sentiment-analysis/
+
