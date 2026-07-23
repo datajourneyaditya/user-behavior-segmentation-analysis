@@ -1,12 +1,13 @@
 """
 Zomato User Behavior & Segmentation Analytics — Streamlit dashboard.
 
-Five tabs:
+Six tabs:
   1. Executive Overview   — GMV/revenue trend, AOV, new vs returning, city mix
   2. User Behavior        — signup->order funnel, session conversion, stickiness
   3. Segmentation         — RFM segments, K-Means personas
   4. Retention            — cohort heatmap, retention curve, churn snapshot & breakdowns
-  5. Restaurants & Ops    — top restaurants, cuisine mix, delivery/cancellation
+  5. A/B Testing          — simulated conversion & AOV experiments, z-test/t-test, SRM check
+  6. Restaurants & Ops    — top restaurants, cuisine mix, delivery/cancellation
 
 Run:  streamlit run dashboard/app.py
 """
@@ -35,6 +36,10 @@ from kpi_analysis import (  # noqa: E402
 from segmentation import (  # noqa: E402
     build_rfm_table, build_cluster_features, run_kmeans, label_clusters,
     SEGMENT_ORDER, CLUSTER_FEATURE_COLS,
+)
+from ab_testing import (  # noqa: E402
+    simulate_conversion_experiment, simulate_continuous_experiment,
+    two_proportion_ztest, welch_ttest, srm_check, daily_metric_trend,
 )
 from theme import (  # noqa: E402
     CATEGORICAL, SEQUENTIAL_BLUE, STATUS, register_template,
@@ -143,8 +148,9 @@ if orders.empty:
 # ----------------------------------------------------------------------------
 # Tabs
 # ----------------------------------------------------------------------------
-tab_overview, tab_behavior, tab_segments, tab_retention, tab_ops = st.tabs(
-    ["📊 Executive Overview", "👤 User Behavior", "🎯 Segmentation", "🔁 Retention", "🍽️ Restaurants & Ops"]
+tab_overview, tab_behavior, tab_segments, tab_retention, tab_ab, tab_ops = st.tabs(
+    ["📊 Executive Overview", "👤 User Behavior", "🎯 Segmentation", "🔁 Retention",
+     "🧪 A/B Testing", "🍽️ Restaurants & Ops"]
 )
 
 # ============================================================ TAB 1: OVERVIEW
@@ -463,7 +469,116 @@ with tab_retention:
         st.plotly_chart(fig, width='stretch')
 
 
-# ============================================================ TAB 5: OPS
+# ============================================================ TAB 5: A/B TESTING
+with tab_ab:
+    st.caption(
+        "Two illustrative experiments simulated on top of the current filtered user base "
+        "(deterministic hash-based 50/50 split, independent of the orders/sessions data). "
+        "Swap in real exposure/conversion logs to run this on an actual test."
+    )
+
+    experiment = st.radio(
+        "Experiment", ["Checkout Flow v2 — Conversion Rate", "Promo Banner — Order Value (AOV)"],
+        horizontal=True,
+    )
+    is_conversion = experiment.startswith("Checkout")
+
+    if is_conversion:
+        exp_df = simulate_conversion_experiment(users_f)
+        result = two_proportion_ztest(exp_df)
+        control_label, treatment_label = f"{result['control_rate_pct']}%", f"{result['treatment_rate_pct']}%"
+        lift_label = f"{result['abs_lift_pct_pts']:+.2f} pts"
+        ci_label = f"[{result['ci_low_pct_pts']:+.2f}, {result['ci_high_pct_pts']:+.2f}] pts"
+        stat_label, stat_value = "Z-statistic", result["z_stat"]
+        metric_col, is_binary = "converted", True
+    else:
+        exp_df = simulate_continuous_experiment(users_f)
+        result = welch_ttest(exp_df)
+        control_label, treatment_label = f"₹{result['control_mean']:.0f}", f"₹{result['treatment_mean']:.0f}"
+        lift_label = f"₹{result['abs_lift']:+.2f}"
+        ci_label = f"[₹{result['ci_low']:+.2f}, ₹{result['ci_high']:+.2f}]"
+        stat_label, stat_value = "T-statistic", result["t_stat"]
+        metric_col, is_binary = "order_value", False
+
+    srm = srm_check(exp_df)
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    with c1:
+        st.markdown(kpi_card("Control", control_label, f"n = {result['control_n']:,}"), unsafe_allow_html=True)
+    with c2:
+        st.markdown(kpi_card("Treatment", treatment_label, f"n = {result['treatment_n']:,}"), unsafe_allow_html=True)
+    with c3:
+        st.markdown(kpi_card("Lift", lift_label, f"{result['relative_lift_pct']:+.1f}% relative"),
+                     unsafe_allow_html=True)
+    with c4:
+        st.markdown(kpi_card("95% CI of lift", ci_label, "Difference, treatment − control"),
+                     unsafe_allow_html=True)
+    with c5:
+        sig = result["significant_95"]
+        st.markdown(kpi_card("Significant? (α=0.05)", "Yes" if sig else "No",
+                              f"p = {result['p_value']:.4f} · {stat_label} = {stat_value}",
+                              delta_good=sig), unsafe_allow_html=True)
+
+    if srm["srm_detected"]:
+        st.error(
+            f"⚠️ Sample ratio mismatch detected — observed split {srm['control_n']:,} / {srm['treatment_n']:,} "
+            f"deviates from the intended 50/50 allocation (χ²={srm['chi2']}, p={srm['p_value']}). "
+            "Investigate assignment/logging before trusting the result above."
+        )
+    else:
+        st.success(
+            f"✓ No sample ratio mismatch — observed split {srm['control_n']:,} / {srm['treatment_n']:,} "
+            f"is consistent with the intended 50/50 allocation (χ²={srm['chi2']}, p={srm['p_value']})."
+        )
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    col1, col2 = st.columns([1, 1.6])
+    with col1:
+        if is_binary:
+            bar_df = pd.DataFrame({
+                "variant": ["Control", "Treatment"],
+                "value": [result["control_rate_pct"], result["treatment_rate_pct"]],
+            })
+            err = [
+                (result["control_rate_pct"] * (100 - result["control_rate_pct"]) / result["control_n"]) ** 0.5 * 1.96,
+                (result["treatment_rate_pct"] * (100 - result["treatment_rate_pct"]) / result["treatment_n"]) ** 0.5 * 1.96,
+            ]
+            y_title = "Conversion rate (%)"
+        else:
+            c_std = exp_df.loc[exp_df["variant"] == "Control", "order_value"].std()
+            t_std = exp_df.loc[exp_df["variant"] == "Treatment", "order_value"].std()
+            bar_df = pd.DataFrame({
+                "variant": ["Control", "Treatment"],
+                "value": [result["control_mean"], result["treatment_mean"]],
+            })
+            err = [1.96 * c_std / result["control_n"] ** 0.5, 1.96 * t_std / result["treatment_n"] ** 0.5]
+            y_title = "Avg. order value (₹)"
+
+        fig = go.Figure(go.Bar(
+            x=bar_df["variant"], y=bar_df["value"],
+            error_y=dict(type="data", array=err, visible=True, color=CATEGORICAL[7]),
+            marker_color=[CATEGORICAL[0], CATEGORICAL[1]],
+        ))
+        fig.update_layout(title="Control vs. treatment (95% CI)", height=360, xaxis_title="", yaxis_title=y_title)
+        st.plotly_chart(fig, width='stretch')
+
+    with col2:
+        trend = daily_metric_trend(exp_df, metric_col, is_binary)
+        fig = go.Figure()
+        for i, variant in enumerate(["Control", "Treatment"]):
+            g = trend[trend["variant"] == variant]
+            fig.add_trace(go.Scatter(x=g["exposure_day"], y=g["cumulative_metric"], mode="lines",
+                                      name=variant, line=dict(color=CATEGORICAL[i], width=2.5)))
+        fig.update_layout(
+            title="Cumulative metric by variant (convergence over the test window)", height=360,
+            xaxis_title="Day of experiment",
+            yaxis_title="Cumulative conversion rate (%)" if is_binary else "Cumulative avg. order value (₹)",
+        )
+        st.plotly_chart(fig, width='stretch')
+
+
+# ============================================================ TAB 6: OPS
 with tab_ops:
     ops = ops_summary(orders)
     c1, c2, c3, c4 = st.columns(4)

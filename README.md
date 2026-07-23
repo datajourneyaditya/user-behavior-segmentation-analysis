@@ -10,9 +10,10 @@ and an interactive Streamlit dashboard.
 ├── src/
 │   ├── generate_data.py     # Synthetic data generator (users, restaurants, orders, sessions)
 │   ├── kpi_analysis.py      # Revenue, engagement, retention & ops KPI computations
-│   └── segmentation.py      # RFM scoring + K-Means behavioral clustering
+│   ├── segmentation.py      # RFM scoring + K-Means behavioral clustering
+│   └── ab_testing.py        # A/B test toolkit: z-test, t-test, SRM check + 2 simulated experiments
 ├── dashboard/
-│   ├── app.py                # Streamlit dashboard (4 tabs)
+│   ├── app.py                # Streamlit dashboard (6 tabs)
 │   └── theme.py               # Shared Plotly theme / color system / KPI card styling
 ├── data/
 │   ├── users.csv, restaurants.csv, orders.csv, app_sessions.csv   # raw generated data
@@ -40,7 +41,10 @@ python src/kpi_analysis.py
 # 3. Run RFM + K-Means segmentation (optional standalone)
 python src/segmentation.py
 
-# 4. Launch the dashboard
+# 4. Run the A/B testing toolkit (optional standalone)
+python src/ab_testing.py
+
+# 5. Launch the dashboard
 streamlit run dashboard/app.py
 ```
 
@@ -60,8 +64,11 @@ Open http://localhost:8501.
 **Retention** — KPI cards, monthly cohort retention heatmap, blended retention curve, month-over-month active retention.
 ![Retention](assets/screenshots/04_retention.png)
 
+**A/B Testing** — control vs. treatment KPIs, significance & SRM checks, confidence intervals, convergence trend.
+![A/B Testing](assets/screenshots/05_ab_testing.png)
+
 **Restaurants & Ops** — cancellation/delivery/rating KPIs, top restaurants, cuisine performance, order status.
-![Restaurants & Ops](assets/screenshots/05_restaurants_ops.png)
+![Restaurants & Ops](assets/screenshots/06_restaurants_ops.png)
 
 ## Data model
 
@@ -91,6 +98,10 @@ purchase rate, and churn-rate breakdowns by city / signup channel.
 **Delivery Ops & Quality** — cancellation/refund rate, avg delivery time, avg
 rating, top restaurants/cuisines/cities by GMV.
 
+**A/B Testing** — two-proportion z-test (conversion-rate metrics), Welch's
+t-test (continuous metrics like AOV), 95% confidence intervals on the lift,
+and a sample-ratio-mismatch (SRM) check via chi-square goodness of fit.
+
 ## Segmentation approach
 
 1. **RFM (rule-based)** — Recency/Frequency/Monetary quintile scores mapped to
@@ -104,7 +115,7 @@ rating, top restaurants/cuisines/cities by GMV.
 
 ## Dashboard
 
-Five tabs, all driven by sidebar filters (date range, city, Zomato Gold
+Six tabs, all driven by sidebar filters (date range, city, Zomato Gold
 status, order type):
 
 1. **📊 Executive Overview** — KPI cards, GMV trend, city GMV, new vs.
@@ -118,7 +129,11 @@ status, order type):
    retention curve across cohorts, month-over-month active retention trend,
    active-vs-churned snapshot, days-since-last-order distribution, and churn
    rate broken down by city / signup channel.
-5. **🍽️ Restaurants & Ops** — cancellation/refund/delivery-time/rating KPIs,
+5. **🧪 A/B Testing** — pick between two simulated experiments (checkout-flow
+   conversion rate, promo-banner AOV); shows control/treatment KPIs, lift with
+   a 95% confidence interval, significance test, a sample-ratio-mismatch
+   check, and a cumulative convergence chart over the test window.
+6. **🍽️ Restaurants & Ops** — cancellation/refund/delivery-time/rating KPIs,
    top restaurants, cuisine performance, delivery time distribution, order
    status breakdown, city-level ops table.
 
@@ -133,3 +148,11 @@ one system.
 - The dashboard recomputes KPIs live from filtered data (cached with
   `st.cache_data`) rather than only reading static pre-aggregated tables, so
   every chart responds to the sidebar filters.
+- The two A/B experiments are illustrative: variant assignment is a
+  deterministic hash of `user_id` (so it's reproducible without an assignment
+  table), and outcomes are simulated with a defined true effect size, layered
+  on top of `users.csv` independently of the generated orders/sessions data.
+  Swap `simulate_conversion_experiment` / `simulate_continuous_experiment` in
+  `src/ab_testing.py` for real exposure/conversion logs to run this on an
+  actual test — the statistical toolkit (z-test, t-test, SRM check) is
+  general-purpose and doesn't depend on the simulation.
