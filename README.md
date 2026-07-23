@@ -54,11 +54,14 @@ Open http://localhost:8501.
 **User Behavior** — acquisition funnel, session volume & conversion rate, DAU/MAU stickiness, device split.
 ![User Behavior](assets/screenshots/02_user_behavior.png)
 
-**Segmentation** — RFM segment distribution & bubble scatter, K-Means personas, cohort retention heatmap.
+**Segmentation** — RFM segment distribution & bubble scatter, K-Means personas.
 ![Segmentation](assets/screenshots/03_segmentation.png)
 
+**Retention** — KPI cards, monthly cohort retention heatmap, blended retention curve, month-over-month active retention.
+![Retention](assets/screenshots/04_retention.png)
+
 **Restaurants & Ops** — cancellation/delivery/rating KPIs, top restaurants, cuisine performance, order status.
-![Restaurants & Ops](assets/screenshots/04_restaurants_ops.png)
+![Restaurants & Ops](assets/screenshots/05_restaurants_ops.png)
 
 ## Data model
 
@@ -81,8 +84,9 @@ returning customer mix, user signup growth.
 **Engagement & Funnel** — daily/monthly sessions, session→order conversion
 rate, DAU/MAU stickiness, signup→session→order→repeat funnel.
 
-**Retention** — monthly cohort retention matrix, 60-day churn snapshot, repeat
-purchase rate.
+**Retention** — monthly cohort retention matrix, blended retention curve,
+month-over-month active retention rate, 60-day churn snapshot, repeat
+purchase rate, and churn-rate breakdowns by city / signup channel.
 
 **Delivery Ops & Quality** — cancellation/refund rate, avg delivery time, avg
 rating, top restaurants/cuisines/cities by GMV.
@@ -100,7 +104,7 @@ rating, top restaurants/cuisines/cities by GMV.
 
 ## Dashboard
 
-Four tabs, all driven by sidebar filters (date range, city, Zomato Gold
+Five tabs, all driven by sidebar filters (date range, city, Zomato Gold
 status, order type):
 
 1. **📊 Executive Overview** — KPI cards, GMV trend, city GMV, new vs.
@@ -108,9 +112,13 @@ status, order type):
 2. **👤 User Behavior** — acquisition funnel, session volume & conversion
    rate trends, DAU/MAU stickiness, device split, channel performance.
 3. **🎯 Segmentation** — RFM segment distribution & R×F bubble scatter,
-   K-Means persona distribution & profile table, monthly cohort retention
-   heatmap.
-4. **🍽️ Restaurants & Ops** — cancellation/refund/delivery-time/rating KPIs,
+   K-Means persona distribution & profile table.
+4. **🔁 Retention** — KPI cards (repeat purchase rate, churn rate, active
+   customers, month-1 retention), monthly cohort retention heatmap, blended
+   retention curve across cohorts, month-over-month active retention trend,
+   active-vs-churned snapshot, days-since-last-order distribution, and churn
+   rate broken down by city / signup channel.
+5. **🍽️ Restaurants & Ops** — cancellation/refund/delivery-time/rating KPIs,
    top restaurants, cuisine performance, delivery time distribution, order
    status breakdown, city-level ops table.
 

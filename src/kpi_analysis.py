@@ -13,8 +13,10 @@ analysis-ready summary tables under data/processed/, covering:
     - DAU / MAU proxy and stickiness (DAU/MAU)
 
   Retention / Cohorts
-    - Monthly acquisition-cohort retention matrix
+    - Monthly acquisition-cohort retention matrix + blended retention curve
+    - Month-over-month active-user retention rate
     - Repeat purchase rate, churn rate (no order in trailing 60 days)
+    - Churn rate broken down by city / signup channel / any user dimension
 
   Delivery Ops / Quality
     - Avg delivery time, cancellation & refund rate, avg rating by cuisine/city
@@ -176,6 +178,62 @@ def repeat_purchase_rate(orders: pd.DataFrame) -> float:
     return round((per_user >= 2).mean() * 100, 1)
 
 
+def retention_curve(users: pd.DataFrame, orders: pd.DataFrame, n_periods: int = 9) -> pd.DataFrame:
+    """Blended retention curve: cohort-size-weighted avg retention % per
+    month-since-signup, collapsing the cohort matrix into a single line."""
+    cohort = cohort_retention(users, orders, n_periods=n_periods)
+    period_cols = [c for c in cohort.columns if isinstance(c, int)]
+    rows = []
+    for p in period_cols:
+        valid = cohort[["cohort_size", p]].dropna()
+        if valid.empty or valid["cohort_size"].sum() == 0:
+            continue
+        weighted_pct = (valid[p] * valid["cohort_size"]).sum() / valid["cohort_size"].sum()
+        rows.append({
+            "period_index": p,
+            "avg_retention_pct": round(weighted_pct, 1),
+            "cohorts_included": len(valid),
+        })
+    return pd.DataFrame(rows).sort_values("period_index")
+
+
+def monthly_active_retention(orders: pd.DataFrame) -> pd.DataFrame:
+    """Month-over-month retention: of the users active in month t-1, what %
+    placed >=1 order again in month t. Independent of signup cohort — reflects
+    overall platform stickiness trend over time."""
+    d = DELIVERED(orders)
+    active_by_month = d.groupby("order_month")["user_id"].apply(set).sort_index()
+    months = active_by_month.index.tolist()
+
+    rows = []
+    for i in range(1, len(months)):
+        prev_users = active_by_month.iloc[i - 1]
+        curr_users = active_by_month.iloc[i]
+        retained = len(prev_users & curr_users)
+        rows.append({
+            "month": months[i],
+            "prior_active_users": len(prev_users),
+            "retained_users": retained,
+            "new_or_reactivated_users": len(curr_users) - retained,
+            "retention_rate_pct": round(retained / len(prev_users) * 100, 1) if prev_users else 0.0,
+        })
+    return pd.DataFrame(rows)
+
+
+def churn_by_dimension(users: pd.DataFrame, orders: pd.DataFrame, dimension: str,
+                        as_of=None, churn_window_days: int = 60) -> pd.DataFrame:
+    """Churn rate broken down by a user-level dimension (city, signup_channel,
+    engagement_archetype, is_zomato_gold, ...)."""
+    snap = churn_snapshot(orders, as_of=as_of, churn_window_days=churn_window_days)
+    merged = snap.merge(users[["user_id", dimension]], on="user_id", how="left")
+    out = merged.groupby(dimension).agg(
+        users=("user_id", "count"),
+        churned_users=("status", lambda s: (s == "Churned").sum()),
+    ).reset_index()
+    out["churn_rate_pct"] = (out["churned_users"] / out["users"] * 100).round(1)
+    return out.sort_values("churn_rate_pct", ascending=False)
+
+
 # ----------------------------------------------------------------------------
 # Delivery Ops / Quality KPIs
 # ----------------------------------------------------------------------------
@@ -251,6 +309,10 @@ def main():
     print("Computing retention & cohorts...")
     cohort_retention(users, orders).to_csv(PROC_DIR / "cohort_retention.csv", index=False)
     churn_snapshot(orders).to_csv(PROC_DIR / "churn_snapshot.csv", index=False)
+    retention_curve(users, orders).to_csv(PROC_DIR / "retention_curve.csv", index=False)
+    monthly_active_retention(orders).to_csv(PROC_DIR / "monthly_active_retention.csv", index=False)
+    churn_by_dimension(users, orders, "city").to_csv(PROC_DIR / "churn_by_city.csv", index=False)
+    churn_by_dimension(users, orders, "signup_channel").to_csv(PROC_DIR / "churn_by_channel.csv", index=False)
 
     print("Computing ops & quality KPIs...")
     cuisine_performance(orders, restaurants).to_csv(PROC_DIR / "cuisine_performance.csv", index=False)

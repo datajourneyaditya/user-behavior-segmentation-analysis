@@ -1,11 +1,12 @@
 """
 Zomato User Behavior & Segmentation Analytics — Streamlit dashboard.
 
-Four tabs:
+Five tabs:
   1. Executive Overview   — GMV/revenue trend, AOV, new vs returning, city mix
   2. User Behavior        — signup->order funnel, session conversion, stickiness
-  3. Segmentation         — RFM segments, K-Means personas, cohort retention
-  4. Restaurants & Ops    — top restaurants, cuisine mix, delivery/cancellation
+  3. Segmentation         — RFM segments, K-Means personas
+  4. Retention            — cohort heatmap, retention curve, churn snapshot & breakdowns
+  5. Restaurants & Ops    — top restaurants, cuisine mix, delivery/cancellation
 
 Run:  streamlit run dashboard/app.py
 """
@@ -27,6 +28,7 @@ from kpi_analysis import (  # noqa: E402
     load_data, revenue_daily, revenue_monthly, user_growth_monthly,
     new_vs_returning_monthly, engagement_daily, stickiness_monthly,
     funnel_summary, cohort_retention, churn_snapshot, repeat_purchase_rate,
+    retention_curve, monthly_active_retention, churn_by_dimension,
     ops_summary, cuisine_performance, city_performance, top_restaurants,
     DELIVERED,
 )
@@ -141,8 +143,8 @@ if orders.empty:
 # ----------------------------------------------------------------------------
 # Tabs
 # ----------------------------------------------------------------------------
-tab_overview, tab_behavior, tab_segments, tab_ops = st.tabs(
-    ["📊 Executive Overview", "👤 User Behavior", "🎯 Segmentation", "🍽️ Restaurants & Ops"]
+tab_overview, tab_behavior, tab_segments, tab_retention, tab_ops = st.tabs(
+    ["📊 Executive Overview", "👤 User Behavior", "🎯 Segmentation", "🔁 Retention", "🍽️ Restaurants & Ops"]
 )
 
 # ============================================================ TAB 1: OVERVIEW
@@ -357,11 +359,39 @@ with tab_segments:
     st.dataframe(cluster_profile.round(2), width='stretch')
 
     st.markdown("---")
+    st.caption("See the **🔁 Retention** tab for cohort retention, churn and stickiness analysis.")
+
+
+# ============================================================ TAB 4: RETENTION
+with tab_retention:
+    rpr = repeat_purchase_rate(orders)
+    churn = churn_snapshot(orders)
+    churned_n = (churn["status"] == "Churned").sum()
+    active_n = (churn["status"] == "Active").sum()
+    churn_rate = round(churned_n / max(1, len(churn)) * 100, 1)
+
+    rcurve = retention_curve(users_f, orders)
+    m1_retention = rcurve.loc[rcurve["period_index"] == 1, "avg_retention_pct"]
+    m1_retention = float(m1_retention.iloc[0]) if not m1_retention.empty else None
+
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(kpi_card("Repeat Purchase Rate", f"{rpr:.1f}%", "Customers with 2+ orders"), unsafe_allow_html=True)
+    with c2:
+        st.markdown(kpi_card("Churn Rate", f"{churn_rate:.1f}%", "No order in trailing 60 days",
+                              delta_good=churn_rate <= 30), unsafe_allow_html=True)
+    with c3:
+        st.markdown(kpi_card("Active Customers", f"{active_n:,}", "Ordered within last 60 days"), unsafe_allow_html=True)
+    with c4:
+        st.markdown(kpi_card("Month-1 Retention", f"{m1_retention:.1f}%" if m1_retention is not None else "N/A",
+                              "Blended avg across cohorts"), unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
     st.markdown("### Cohort Retention")
     st.caption("% of each monthly signup cohort placing >=1 order in each subsequent month since signup.")
     cohort = cohort_retention(users_f, orders)
     cohort_display = cohort.set_index(cohort["signup_month"].dt.strftime("%Y-%m")).drop(columns=["signup_month"])
-    cohort_size = cohort_display["cohort_size"]
     heat_data = cohort_display.drop(columns=["cohort_size"])
 
     text_labels = np.array([[f"{v:.0f}%" if not np.isnan(v) else "" for v in row] for row in heat_data.values])
@@ -376,8 +406,64 @@ with tab_segments:
                        yaxis_title="Signup cohort")
     st.plotly_chart(fig, width='stretch')
 
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=rcurve["period_index"], y=rcurve["avg_retention_pct"],
+                                  mode="lines+markers", line=dict(color=CATEGORICAL[0], width=2.5),
+                                  marker=dict(size=8)))
+        fig.update_layout(title="Blended retention curve (all cohorts)", height=340,
+                           xaxis_title="Months since signup", yaxis_title="Retention (%)")
+        st.plotly_chart(fig, width='stretch')
+    with col2:
+        mar = monthly_active_retention(orders)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=mar["month"], y=mar["retention_rate_pct"], mode="lines+markers",
+                                  line=dict(color=CATEGORICAL[1], width=2.5), marker=dict(size=7),
+                                  name="M/M retention rate"))
+        fig.update_layout(title="Month-over-month active retention", height=340,
+                           xaxis_title="", yaxis_title="Retention rate (%)",
+                           hovermode="x unified")
+        st.plotly_chart(fig, width='stretch')
 
-# ============================================================ TAB 4: OPS
+    st.markdown("---")
+    st.markdown("### Churn Snapshot")
+    st.caption("60-day inactivity churn definition, applied as of the latest order date in the filtered data.")
+
+    col3, col4 = st.columns([1, 1.4])
+    with col3:
+        status_counts = churn["status"].value_counts().reset_index()
+        status_counts.columns = ["status", "customers"]
+        fig = px.pie(status_counts, names="status", values="customers", hole=0.55,
+                     color="status", color_discrete_map={"Active": STATUS["good"], "Churned": STATUS["critical"]})
+        fig.update_traces(textinfo="percent+label")
+        fig.update_layout(title="Active vs. churned customers", height=340, showlegend=False)
+        st.plotly_chart(fig, width='stretch')
+    with col4:
+        fig = px.histogram(churn, x="days_since_last_order", nbins=30, color_discrete_sequence=[CATEGORICAL[3]])
+        fig.add_vline(x=60, line_dash="dash", line_color=STATUS["critical"],
+                      annotation_text="60-day churn threshold", annotation_position="top right")
+        fig.update_layout(title="Days since last order (distribution)", height=340,
+                           xaxis_title="Days since last order", yaxis_title="Customers")
+        st.plotly_chart(fig, width='stretch')
+
+    st.markdown("##### Churn rate by segment")
+    col5, col6 = st.columns(2)
+    with col5:
+        cbc = churn_by_dimension(users_f, orders, "city").head(10)
+        fig = px.bar(cbc.sort_values("churn_rate_pct"), x="churn_rate_pct", y="city", orientation="h",
+                      color_discrete_sequence=[CATEGORICAL[5]], hover_data={"users": True, "churned_users": True})
+        fig.update_layout(title="Churn rate by city", height=360, xaxis_title="Churn rate (%)", yaxis_title="")
+        st.plotly_chart(fig, width='stretch')
+    with col6:
+        cbch = churn_by_dimension(users_f, orders, "signup_channel")
+        fig = px.bar(cbch.sort_values("churn_rate_pct"), x="churn_rate_pct", y="signup_channel", orientation="h",
+                      color_discrete_sequence=[CATEGORICAL[6]], hover_data={"users": True, "churned_users": True})
+        fig.update_layout(title="Churn rate by signup channel", height=360, xaxis_title="Churn rate (%)", yaxis_title="")
+        st.plotly_chart(fig, width='stretch')
+
+
+# ============================================================ TAB 5: OPS
 with tab_ops:
     ops = ops_summary(orders)
     c1, c2, c3, c4 = st.columns(4)
